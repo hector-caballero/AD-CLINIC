@@ -1,0 +1,71 @@
+/*
+ * Impresión A4 de la historia clínica / anamnesis.
+ *
+ * Mismo contrato que `invoice-print.css`: la vista previa vive en un overlay y
+ * la hoja que se manda a la impresora se monta en un portal
+ * `body > .anamnesis-print-printonly`, fuera del layout de la aplicación. Así
+ * el navegador pagina A4 sin recortes y la app no se imprime.
+ *
+ * Las reglas de ocultamiento excluyen el contenedor del otro módulo
+ * (`invoice-print-printonly`) para que facturas e historia clínica puedan
+ * convivir en la misma sesión sin taparse entre sí.
+ */
+
+.anamnesis-print-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  box-sizing: border-box;
+  background: #fff;
+  color: #2a2724;
+}
+
+/* Oculto en pantalla: solo existe para `@media print`. */
+.anamnesis-print-printonly {
+  display: none;
+}
+
+/* La vista previa se reduce para entrar completa en el overlay. */
+.anamnesis-print-viewport .anamnesis-print-sheet {
+  zoom: 0.72;
+}
+
+/* Evita que una tarjeta de pregunta se corte entre dos hojas. */
+.anamnesis-print-block {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  /* Solo se imprime la copia preparada: ni la app ni la vista previa salen. */
+  body > *:not(.anamnesis-print-printonly):not(.invoice-print-printonly) {
+    display: none !important;
+  }
+
+  .anamnesis-print-printonly {
+    display: block !important;
+  }
+
+  .anamnesis-print-sheet {
+    /* 296 mm y no 297: el redondeo del navegador agrega una hoja en blanco
+       cuando la caja mide exacto el alto A4 con `@page { margin: 0 }`. */
+    min-height: 296mm;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

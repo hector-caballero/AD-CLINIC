@@ -17,7 +17,9 @@ import { RucLookupField } from '../invoicing/RucLookupField'
 import { createPatient, updatePatient } from './patients-service'
 import {
   DOCUMENT_TYPE_OPTIONS,
+  PATIENT_GENDER_OPTIONS,
   getPatientFullName,
+  resolvePatientGender,
   type Patient,
   type PatientFormValues,
   type PatientInput,
@@ -39,10 +41,13 @@ const EMPTY_FORM: PatientFormValues = {
   document_number: '',
   legal_name: '',
   birth_date: '',
+  gender: '',
   phone: '',
   phone_alt: '',
   email: '',
   address: '',
+  emergency_contact_name: '',
+  emergency_contact_phone: '',
   allergies: [],
   medical_conditions: [],
   current_medications: [],
@@ -98,10 +103,15 @@ function toFormValues(patient: Patient | null): PatientFormValues {
         : formatDocumentNumber(rawDocument, documentType),
     legal_name: patient.legal_name ?? '',
     birth_date: patient.birth_date?.slice(0, 10) ?? '',
+    gender: resolvePatientGender(patient.gender),
     phone: formatPhonePY(patient.phone),
     phone_alt: patient.phone_alt ? formatPhonePY(patient.phone_alt) : '',
     email: patient.email ?? '',
     address: patient.address ?? '',
+    emergency_contact_name: patient.emergency_contact_name ?? '',
+    emergency_contact_phone: patient.emergency_contact_phone
+      ? formatPhonePY(patient.emergency_contact_phone)
+      : '',
     allergies: patient.allergies ?? [],
     medical_conditions: patient.medical_conditions ?? [],
     current_medications: patient.current_medications ?? [],
@@ -127,10 +137,15 @@ function toPatientInput(values: PatientFormValues): PatientInput {
       : null,
     legal_name: emptyToNull(values.legal_name),
     birth_date: values.birth_date || null,
+    gender: values.gender || null,
     phone: normalizePhone(values.phone),
     phone_alt: values.phone_alt ? normalizePhone(values.phone_alt) : null,
     email: values.email.trim() ? values.email.trim().toLowerCase() : null,
     address: emptyToNull(values.address),
+    emergency_contact_name: emptyToNull(values.emergency_contact_name),
+    emergency_contact_phone: values.emergency_contact_phone
+      ? normalizePhone(values.emergency_contact_phone)
+      : null,
     allergies: values.allergies,
     medical_conditions: values.medical_conditions,
     current_medications: values.current_medications,
@@ -160,6 +175,12 @@ function validate(values: PatientFormValues, today: string): FormErrors {
 
   if (altPhoneDigits && altPhoneDigits.length < 6) {
     errors.phone_alt = 'Revisá el teléfono alternativo.'
+  }
+
+  const emergencyPhoneDigits = normalizePhone(values.emergency_contact_phone)
+
+  if (emergencyPhoneDigits && emergencyPhoneDigits.length < 6) {
+    errors.emergency_contact_phone = 'Revisá el teléfono de emergencia.'
   }
 
   if (
@@ -519,6 +540,26 @@ export function PatientFormModal({ patient, onClose, onSaved }: PatientFormModal
                 className={inputClass(Boolean(errors.birth_date))}
               />
             </Field>
+
+            <Field
+              id="patient-gender"
+              label="Género"
+              hint="Opcional · define los bloques de la historia clínica impresa."
+            >
+              <select
+                id="patient-gender"
+                value={values.gender}
+                onChange={(event) => setField('gender', resolvePatientGender(event.target.value))}
+                className={inputClass(false)}
+              >
+                <option value="">Sin especificar</option>
+                {PATIENT_GENDER_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
           </div>
         </fieldset>
 
@@ -596,6 +637,50 @@ export function PatientFormModal({ patient, onClose, onSaved }: PatientFormModal
                 placeholder="Av. Mcal. López 1234, Asunción"
                 maxLength={200}
                 className={inputClass(false)}
+              />
+            </Field>
+
+            <Field
+              id="patient-emergency_contact_name"
+              label="Contacto de emergencia"
+              hint="Opcional · nombre y parentesco"
+            >
+              <input
+                id="patient-emergency_contact_name"
+                type="text"
+                value={values.emergency_contact_name}
+                onChange={(event) => setField('emergency_contact_name', event.target.value)}
+                autoComplete="off"
+                placeholder="María López (madre)"
+                maxLength={120}
+                className={inputClass(false)}
+              />
+            </Field>
+
+            <Field
+              id="patient-emergency_contact_phone"
+              label="Teléfono de emergencia"
+              error={errors.emergency_contact_phone}
+              hint="Opcional · se imprime en la historia clínica"
+            >
+              <input
+                id="patient-emergency_contact_phone"
+                type="tel"
+                value={values.emergency_contact_phone}
+                onChange={(event) =>
+                  setField('emergency_contact_phone', formatPhonePY(event.target.value))
+                }
+                autoComplete="off"
+                inputMode="tel"
+                placeholder="0981 123 456"
+                maxLength={18}
+                aria-invalid={Boolean(errors.emergency_contact_phone)}
+                aria-describedby={
+                  errors.emergency_contact_phone
+                    ? 'patient-emergency_contact_phone-error'
+                    : 'patient-emergency_contact_phone-hint'
+                }
+                className={inputClass(Boolean(errors.emergency_contact_phone))}
               />
             </Field>
           </div>

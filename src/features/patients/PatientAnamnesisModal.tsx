@@ -5,6 +5,7 @@ import {
   Clock,
   Loader2,
   Mic,
+  Printer,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -31,6 +32,7 @@ import {
   type AnamnesisFormValues,
   type MedicalHistory,
 } from './anamnesis-types'
+import { AnamnesisPrintModal } from './AnamnesisPrintModal'
 import { getPatientFullName, type Patient } from './patient-types'
 
 /**
@@ -43,6 +45,10 @@ import { getPatientFullName, type Patient } from './patient-types'
  *
  * La página lo monta con una `key` por paciente, así que cada apertura parte de
  * cero y carga la ficha desde Supabase.
+ *
+ * El pie ofrece «Imprimir / PDF A4»: abre `AnamnesisPrintModal` con los valores
+ * actuales del formulario (aunque todavía no se hayan guardado) y la hoja A4 se
+ * imprime sin el fondo de la aplicación.
  */
 
 function inputClass(hasError = false): string {
@@ -194,9 +200,11 @@ export function PatientAnamnesisModal({ patient, onClose, onSaved }: PatientAnam
 
   const [formError, setFormError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
+  const [isPrintOpen, setIsPrintOpen] = useState(false)
 
   const [aiStatus] = useState(() => getAnamnesisAiStatus())
   const dictationRef = useRef<AnamnesisDictation | null>(null)
+  const printButtonRef = useRef<HTMLButtonElement>(null)
 
   // Carga inicial y reintentos: mismo patrón que `usePatients` (token de
   // recarga + promesa), sin `setState` sincrónico dentro del efecto.
@@ -330,6 +338,12 @@ export function PatientAnamnesisModal({ patient, onClose, onSaved }: PatientAnam
     setDictationState('idle')
   }
 
+  function handleClosePrint() {
+    setIsPrintOpen(false)
+    // El foco vuelve al botón que abrió la vista previa (el overlay lo tenía).
+    printButtonRef.current?.focus()
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
@@ -388,6 +402,17 @@ export function PatientAnamnesisModal({ patient, onClose, onSaved }: PatientAnam
               className="inline-flex items-center justify-center rounded-xl border border-slate-300 bg-white/85 px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:opacity-50"
             >
               Cancelar
+            </button>
+            <button
+              type="button"
+              ref={printButtonRef}
+              onClick={() => setIsPrintOpen(true)}
+              disabled={isLoading || loadState === 'error'}
+              title="Vista previa A4 con los datos actuales, aunque todavía no estén guardados."
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white/85 px-4 py-2.5 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Printer className="size-4" aria-hidden="true" />
+              Imprimir / PDF A4
             </button>
             <button
               type="submit"
@@ -782,6 +807,17 @@ export function PatientAnamnesisModal({ patient, onClose, onSaved }: PatientAnam
           </div>
         )}
       </form>
+
+      {/* El overlay de impresión se porta a `document.body`, así que puede vivir
+          dentro del Modal sin quedar atrapado por su scroll ni su z-index. */}
+      {isPrintOpen && (
+        <AnamnesisPrintModal
+          patient={patient}
+          values={values}
+          consentSignedAt={record?.consent_signed_at ?? null}
+          onClose={handleClosePrint}
+        />
+      )}
     </Modal>
   )
 }

@@ -48,8 +48,13 @@
     background: #fff !important;
   }
 
-  /* Solo se imprime la copia preparada: ni la app ni el modal salen en papel. */
-  body > *:not(.invoice-print-printonly) {
+  /*
+   * Solo se imprime la copia preparada: ni la app ni el modal salen en papel.
+   * Se excluye también el contenedor de la historia clínica
+   * (`anamnesis-print-printonly`) para que ambas impresiones convivan: cada
+   * hoja se muestra desde su propio `@media print`.
+   */
+  body > *:not(.invoice-print-printonly):not(.anamnesis-print-printonly) {
     display: none !important;
   }
 

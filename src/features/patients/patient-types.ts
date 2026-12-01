@@ -26,6 +26,30 @@ export type PatientStatus = 'active' | 'inactive' | 'archived'
 
 export type PatientStatusFilter = 'all' | 'active' | 'inactive'
 
+/** Valores de `public.patients.gender` (la base tiene el mismo `check`). */
+export type PatientGender = 'female' | 'male' | 'other' | 'prefer_not_to_say'
+
+export const PATIENT_GENDER_OPTIONS: { value: PatientGender; label: string }[] = [
+  { value: 'female', label: 'Femenino' },
+  { value: 'male', label: 'Masculino' },
+  { value: 'other', label: 'Otro' },
+  { value: 'prefer_not_to_say', label: 'Prefiere no decir' },
+]
+
+/** Etiqueta legible del género guardado (`female` → `Femenino`). */
+export function getPatientGenderLabel(value: string | null | undefined): string | null {
+  if (!value) return null
+
+  return PATIENT_GENDER_OPTIONS.find((option) => option.value === value)?.label ?? null
+}
+
+/** Texto de la base → opción del selector; vacío si no es un valor válido. */
+export function resolvePatientGender(value: string | null | undefined): PatientGender | '' {
+  return PATIENT_GENDER_OPTIONS.some((option) => option.value === value)
+    ? (value as PatientGender)
+    : ''
+}
+
 /** Fila de `public.patients` (solo las columnas que usa la interfaz). */
 export type Patient = {
   id: string
@@ -36,11 +60,16 @@ export type Patient = {
   /** Razón social del contribuyente (`null` en personas sin RUC). */
   legal_name: string | null
   birth_date: string | null
+  /** `female` | `male` | `other` | `prefer_not_to_say`; `null` si no se cargó. */
+  gender: string | null
   phone: string
   phone_alt: string | null
   email: string | null
   address: string | null
   city: string | null
+  /** Contacto de emergencia de la ficha (se imprime en la historia clínica). */
+  emergency_contact_name: string | null
+  emergency_contact_phone: string | null
   allergies: string[]
   medical_conditions: string[]
   current_medications: string[]
@@ -60,10 +89,13 @@ export type PatientInput = {
   document_number: string | null
   legal_name: string | null
   birth_date: string | null
+  gender: PatientGender | null
   phone: string
   phone_alt: string | null
   email: string | null
   address: string | null
+  emergency_contact_name: string | null
+  emergency_contact_phone: string | null
   allergies: string[]
   medical_conditions: string[]
   current_medications: string[]
@@ -80,10 +112,13 @@ export type PatientFormValues = {
   document_number: string
   legal_name: string
   birth_date: string
+  gender: PatientGender | ''
   phone: string
   phone_alt: string
   email: string
   address: string
+  emergency_contact_name: string
+  emergency_contact_phone: string
   allergies: string[]
   medical_conditions: string[]
   current_medications: string[]
@@ -100,11 +135,14 @@ export const PATIENT_SELECT = [
   'document_number',
   'legal_name',
   'birth_date',
+  'gender',
   'phone',
   'phone_alt',
   'email',
   'address',
   'city',
+  'emergency_contact_name',
+  'emergency_contact_phone',
   'allergies',
   'medical_conditions',
   'current_medications',
