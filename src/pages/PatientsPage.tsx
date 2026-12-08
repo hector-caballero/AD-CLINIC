@@ -78,6 +78,19 @@ export default function PatientsPage() {
     setSearchParams({}, { replace: true })
   }, [patients, requestedPatientId, setActivePatient, setSearchParams])
 
+  const shouldCreate = searchParams.get('nuevo') === '1'
+
+  // Acceso rápido del tablero: `/pacientes?nuevo=1` abre el alta de ficha.
+  useEffect(() => {
+    if (!shouldCreate) return
+
+    // oxlint-disable-next-line react/set-state-in-effect
+    setNotice(null)
+    // oxlint-disable-next-line react/set-state-in-effect
+    setFormState({ mode: 'create' })
+    setSearchParams({}, { replace: true })
+  }, [setSearchParams, shouldCreate])
+
   function clearFilters() {
     setQuery('')
     setStatus('all')

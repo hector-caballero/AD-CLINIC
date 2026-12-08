@@ -91,20 +91,27 @@ export default function InvoicingPage() {
   const shouldIssue = searchParams.get('emitir') === '1'
 
   // El copiloto abre la emisión con el paciente cargado
-  // (`/facturacion?paciente=<id>&emitir=1`).
+  // (`/facturacion?paciente=<id>&emitir=1`); el tablero usa `/facturacion?emitir=1`
+  // para una factura en blanco.
   useEffect(() => {
-    if (!requestedPatientId || !shouldIssue) return
+    if (!shouldIssue) return
     // El modal precarga razón social y RUC: esperamos el listado de pacientes.
-    if (isPatientsLoading) return
+    if (requestedPatientId && isPatientsLoading) return
 
-    const target = patients.find((patient) => patient.id === requestedPatientId) ?? null
+    const target = requestedPatientId
+      ? (patients.find((patient) => patient.id === requestedPatientId) ?? null)
+      : null
 
-    // Precargar la emisión desde el enlace profundo del copiloto.
+    // Precargar la emisión desde el enlace profundo del copiloto o del tablero.
     // oxlint-disable-next-line react/set-state-in-effect
-    setIssueSeed({
-      patientId: requestedPatientId,
-      patientName: target ? getPatientFullName(target) : null,
-    })
+    setIssueSeed(
+      requestedPatientId
+        ? {
+            patientId: requestedPatientId,
+            patientName: target ? getPatientFullName(target) : null,
+          }
+        : {},
+    )
 
     if (target) setActivePatient(target)
 

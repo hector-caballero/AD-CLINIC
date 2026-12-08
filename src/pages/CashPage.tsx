@@ -109,15 +109,16 @@ export default function CashPage() {
 
   const hasFilters = query.trim().length > 0 || typeFilter !== 'all'
 
-  // El copiloto abre la caja con el cobro listo (`/caja?paciente=<id>&cobrar=1`).
+  // El copiloto abre la caja con el cobro listo (`/caja?paciente=<id>&cobrar=1`);
+  // el tablero usa `/caja?cobrar=1` para un cobro sin paciente precargado.
   useEffect(() => {
-    if (!requestedPatientId || !shouldCollect) return
+    if (!shouldCollect) return
     // Esperamos el listado para que el modal muestre la ficha, no un select vacío.
-    if (isPatientsLoading) return
+    if (requestedPatientId && isPatientsLoading) return
 
     // Sincronizar el modal con la URL: el enlace profundo llega ya montada la página.
     // oxlint-disable-next-line react/set-state-in-effect
-    setRegisterState({ patientId: requestedPatientId })
+    setRegisterState(requestedPatientId ? { patientId: requestedPatientId } : {})
     setSearchParams({}, { replace: true })
   }, [isPatientsLoading, requestedPatientId, setSearchParams, shouldCollect])
 

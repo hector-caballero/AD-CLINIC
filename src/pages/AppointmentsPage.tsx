@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle, CalendarPlus, CalendarX2, Loader2, RefreshCw, X } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { AgendaList } from '../features/appointments/AgendaList'
 import { AgendaToolbar } from '../features/appointments/AgendaToolbar'
 import { AppointmentFormModal } from '../features/appointments/AppointmentFormModal'
@@ -57,7 +58,8 @@ export default function AppointmentsPage() {
 
   const { appointments, isLoading, error, reload, applyAppointment, patchAppointment } =
     useAppointments({ fromIso: range.startIso, toIso: range.endIso })
-  const { patients, error: patientsError, reload: reloadPatients } = usePatients()
+  const { patients, isLoading: isPatientsLoading, error: patientsError, reload: reloadPatients } =
+    usePatients()
 
   // El copiloto agenda seguimientos y llama pacientes: refrescamos la agenda.
   useEffect(() => {
@@ -77,6 +79,21 @@ export default function AppointmentsPage() {
   const [cancelError, setCancelError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  const [searchParams, setSearchParams] = useSearchParams()
+  const shouldCreate = searchParams.get('nueva') === '1'
+
+  // Acceso rápido del tablero: `/citas?nueva=1` abre el alta para hoy. Se espera
+  // al padrón de pacientes porque el formulario lo necesita para elegir a quién
+  // se agenda la cita.
+  useEffect(() => {
+    if (!shouldCreate || isPatientsLoading) return
+
+    // Alta de cita pedida desde el enlace profundo del tablero.
+    // oxlint-disable-next-line react/set-state-in-effect
+    setFormState({ mode: 'create', date: todayKey() })
+    setSearchParams({}, { replace: true })
+  }, [isPatientsLoading, setSearchParams, shouldCreate])
 
   const summary = useMemo(
     () => ({
