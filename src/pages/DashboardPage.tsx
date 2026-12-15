@@ -34,6 +34,7 @@ function buildScheduleSummary(metrics: DashboardMetrics, now: Date): string {
   const counts = [
     `${metrics.today.total} ${metrics.today.total === 1 ? 'cita' : 'citas'} para hoy`,
     `${metrics.today.pending} pendientes`,
+    `${metrics.today.confirmed} confirmadas`,
     `${metrics.today.waiting} en sala`,
     `${metrics.today.completed} atendidas`,
   ]

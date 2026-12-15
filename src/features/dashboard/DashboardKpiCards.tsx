@@ -59,7 +59,7 @@ function buildCards(metrics: DashboardMetrics | null): KpiCard[] {
       label: 'Citas de hoy',
       value: today ? formatCount(today.total) : '—',
       hint: today
-        ? `${today.pending} pendientes · ${today.waiting} en sala · ${today.completed} atendidas`
+        ? `${today.pending} pendientes · ${today.confirmed} confirmadas · ${today.waiting} en sala · ${today.completed} atendidas`
         : 'Sin datos de la agenda',
       icon: CalendarDays,
       to: '/citas',

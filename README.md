@@ -246,6 +246,7 @@ src/
 ├─ features/odontogram/       odontograma SVG, servicio de ítems, presupuesto, estado de cobro y facturación, dictado por voz y cobro del plan
 ├─ features/team/             equipo: servicio, hook, toolbar, tabla y modales + directorio (`staff_directory`)
 ├─ features/invoicing/        facturación legal: libro de ventas, emisores, timbrados, gastos e impresión
+├─ features/dashboard/        tablero clínico y financiero: servicio, métricas, KPI, agenda de hoy y accesos rápidos
 ├─ features/tv/               pantalla de sala: cola derivada, servicio, Realtime, anuncios y componentes
 ├─ components/
 │  ├─ layout/AppLayout.tsx       sidebar fija (lg+) + drawer móvil + header
@@ -764,4 +765,39 @@ formato, copias y márgenes) y vive en las columnas `print_format`, `print_copie
 - **Compatibilidad:** si la migración todavía no se aplicó, `invoicing-service.ts` detecta la
   columna faltante y sigue leyendo/escribiendo los emisores sin preferencias; la impresión cae al
   formato sugerido por la modalidad del timbrado (`getSuggestedPrintFormat`).
+
+### 14. Tablero clínico y financiero (Dashboard)
+
+`/` es la portada de la app y la foto del día de la clínica. El tablero no guarda datos propios:
+lee Supabase en paralelo con `useDashboardMetrics` → `dashboard-service.ts` y resume todo en una
+sola pasada (`Promise.all`).
+
+- **KPIs superiores (`DashboardKpiCards`):** cada tarjeta enlaza al módulo que la explica.
+  - **Pacientes activos** (`/pacientes`): `patients` con `status = 'active'` y `deleted_at is null`,
+    más altas del mes (`created_at` desde el día 1 local).
+  - **Citas de hoy** (`/citas`): citas del día con desglose de pendientes, confirmadas, en sala y
+    atendidas (`fetchAppointmentsForDay(todayKey())`).
+  - **Tratamientos activos** (`/odontograma`): `patient_treatments` en `planned` e `in_progress`.
+  - **Saldo pendiente por cobrar** (`/caja`): suma de `patient_balances.balance` y pacientes con
+    deuda (₲ 1 o más).
+  - **Cobrado hoy en Caja** (`/caja`): `transactions` tipo `payment`, `status = 'paid'` y
+    `paid_at` dentro del día local.
+  - **Facturado este mes** (`/facturacion`): `invoices` con `status = 'issued'` e `issued_at` en
+    el mes, más los cobros con `available_amount > 0` en `transaction_invoicing`
+    (`type = 'payment'`, `status = 'paid'`).
+- **Datos y sumas:** PostgREST no expone `sum`, así que los importes se piden como filas acotadas
+  (`BALANCES_LIMIT`, `INVOICES_LIMIT`, topes de cobros) y se suman en `dashboard-metrics.ts`
+  (`toAmount`/`sumColumn` nunca devuelven `NaN`). Las horas se cortan con los helpers de
+  `cash-dates.ts` (medianoche **local**, nunca `toISOString()` para la clave del día).
+- **Agenda de hoy (`TodayAgendaPanel`):** citas abiertas que todavía no terminaron, ordenadas por
+  hora, con paciente, profesional (`staff_directory`), consultorio, badge de estado y botón
+  directo a `/odontograma?paciente=<uuid>`. El pie muestra atendidas, canceladas y ausencias.
+- **Accesos rápidos (`DashboardQuickActions`):** enlaces profundos que abren el modal ya listo:
+  `/pacientes?nuevo=1`, `/citas?nueva=1`, `/caja?cobrar=1`, `/facturacion?emitir=1` y
+  `/odontograma`.
+- **Estados:** esqueleto solo en la primera carga (`isLoading`), los datos previos quedan visibles
+  mientras se refresca (`isRefreshing`) y hay botón «Actualizar» manual. El copiloto clínico
+  refresca la portada con `subscribeAssistantDataChanges` sin mostrar el esqueleto. Sin red se
+  muestra el aviso offline con la última actualización; los errores se traducen en
+  `dashboard-errors.ts` (tabla/columna/vista faltante, permisos o conexión).
 
