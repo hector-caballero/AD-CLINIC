@@ -121,6 +121,19 @@ export function getTodayKey(now: Date = new Date()): string {
 }
 
 /**
+ * Porcentaje de participación en gastos compartidos (0–100, dos decimales).
+ * Acepta coma o punto decimal y devuelve `0` si el texto no es un número.
+ */
+export function normalizeSharePct(value: string | number | null | undefined): number {
+  const parsed =
+    typeof value === 'number' ? value : Number(String(value ?? '').trim().replace(',', '.'))
+
+  if (!Number.isFinite(parsed)) return 0
+
+  return Math.min(100, Math.max(0, Math.round(parsed * 100) / 100))
+}
+
+/**
  * Correlativo que sigue según la modalidad (espejo de
  * `public.next_timbrado_sequence`):
  * - preimpreso: cae desde `range_to`;

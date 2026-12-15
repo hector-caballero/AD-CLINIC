@@ -1,0 +1,81 @@
+/*
+ * Impresión A4 del balance contable (Estado de Resultados + IVA Form. 120).
+ *
+ * Mismo contrato que `invoice-print.css` y `anamnesis-print.css`: la vista
+ * previa vive en el modal y la hoja que se manda a la impresora se monta en un
+ * portal `body > .accounting-print-printonly`, fuera del layout de la app. Así
+ * el navegador pagina A4 sin recortes y nada de la aplicación se imprime.
+ */
+
+.accounting-print-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  box-sizing: border-box;
+  background: #fff;
+  color: #1f2937;
+}
+
+/* Oculto en pantalla: solo existe para `@media print`. */
+.accounting-print-printonly {
+  display: none;
+}
+
+/* La vista previa se reduce para entrar en el modal sin scroll horizontal. */
+.accounting-print-viewport .accounting-print-sheet {
+  zoom: 0.78;
+}
+
+/* Evita que una sección del balance se parta entre dos hojas. */
+.accounting-print-block {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  /*
+   * Solo se imprime la copia preparada. Se excluyen los contenedores de los
+   * otros módulos de impresión para que facturas, historia clínica y balance
+   * convivan en la misma sesión sin taparse entre sí.
+   */
+  body > *:not(.accounting-print-printonly):not(.invoice-print-printonly):not(
+      .anamnesis-print-printonly
+    ) {
+    display: none !important;
+  }
+
+  .accounting-print-printonly {
+    display: block !important;
+  }
+
+  .accounting-print-sheet {
+    width: 210mm;
+    /* 296 mm y no 297: el redondeo del navegador agrega una hoja en blanco
+       cuando la caja mide exacto el alto A4 con `@page { margin: 0 }`. */
+    min-height: 296mm;
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    break-after: page;
+    page-break-after: always;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .accounting-print-sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+}

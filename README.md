@@ -161,6 +161,7 @@ Las migraciones viven en `supabase/migrations` y se aplican **en orden**:
 | `20261111120000_fiscal_receiver_documents.sql` | `patients.legal_name` (razón social del contribuyente que completa Tu RUC) y `clinic_tax_settings.occasional_customer_name` / `occasional_customer_ruc` (cliente ocasional / consumidor final configurable, por defecto `44444401-7`). |
 | `20261112100000_invoicing_payments_and_installments.sql` | Cobros y cuotas: `invoices.condition` / `installments_count`, `paid_amount`, `balance` generado y `payment_status`; tablas `invoice_payment_allocations` e `invoice_installments` con triggers de recálculo (`refresh_invoice_payment_totals`), vista `transaction_invoicing` (facturado y disponible por cobro) y RPCs `link_invoice_payment`, `register_invoice_payment` y `plan_invoice_installments`. `issue_invoice` ahora recibe la condición, el plan de cuotas, los cobros ya en caja y el cobro que se registra al emitir. |
 | `20261113100000_issuer_print_preferences.sql` | Preferencias de impresión por emisor: `tax_issuers.print_format` (`electronic_kude`, `autoimpresor_a4`, `preprinted_overlay`, `manual_none`), `print_copies`, `print_offset_x_mm` / `print_offset_y_mm` (±50 mm, pasos de 0,5) con CHECKs, backfill del formato según el timbrado activo y default `autoimpresor_a4`. |
+| `20261214100000_accounting_mode_paraguay.sql` | Modo contable Paraguay (DNIT): en `expense_invoices` agrega `is_shared`, `expense_scope` (`direct`/`indirect`), `expense_category`, `document_type` (`factura`, `boleta_resimple`, `autofactura`, `exterior`, `sin_comprobante`) y `deductible_iva`, con CHECKs de coherencia (compartido ⇒ sin emisor; solo comprobantes legales computan IVA crédito) y backfill de gastos viejos; en `tax_issuers` agrega `shared_expense_share_pct` (0–100); crea la vista `expenses` (`security_invoker`) con los alias canónicos `tax_issuer_id`, `timbrado`, `expense_date`, `taxable_10/5`, `exempt_amount`, `total_amount`; índices y permisos para `authenticated`. |
 
 Se aplican de cualquiera de estas dos formas:
 
@@ -246,6 +247,7 @@ src/
 ├─ features/odontogram/       odontograma SVG, servicio de ítems, presupuesto, estado de cobro y facturación, dictado por voz y cobro del plan
 ├─ features/team/             equipo: servicio, hook, toolbar, tabla y modales + directorio (`staff_directory`)
 ├─ features/invoicing/        facturación legal: libro de ventas, emisores, timbrados, gastos e impresión
+├─ features/accounting/       modo contable DNIT: períodos, balance por doctor, IVA Form. 120, libros CSV y balance A4
 ├─ features/dashboard/        tablero clínico y financiero: servicio, métricas, KPI, agenda de hoy y accesos rápidos
 ├─ features/tv/               pantalla de sala: cola derivada, servicio, Realtime, anuncios y componentes
 ├─ components/
@@ -800,4 +802,70 @@ sola pasada (`Promise.all`).
   refresca la portada con `subscribeAssistantDataChanges` sin mostrar el esqueleto. Sin red se
   muestra el aviso offline con la última actualización; los errores se traducen en
   `dashboard-errors.ts` (tabla/columna/vista faltante, permisos o conexión).
+
+### 15. Modo contable Paraguay (DNIT) y balance por doctor
+
+La pestaña **Contabilidad / Balance** de `/facturacion` (`AccountingBalanceView`) y la
+clasificación contable de las compras implementan el circuito de IVA y el balance gerencial por
+emisor. Todo se apoya en las mismas tablas del módulo de facturación (`invoices`,
+`expense_invoices`, `tax_issuers`), ampliadas en
+`20261214100000_accounting_mode_paraguay.sql`.
+
+- **Compras directas e indirectas (`ExpenseInvoiceFormModal`):**
+  - Toggle **Directa (rubro odontológico)** vs. **Indirecta (operativa)** que filtra las
+    categorías sugeridas (`EXPENSE_SCOPE_CATEGORIES`: `insumos_dentales`, `laboratorio`,
+    `instrumental`, `comisiones` / `alquiler`, `servicios_basicos`, `sueldos_ips`, `limpieza`,
+    `marketing`, `honorarios_contables`, `mantenimiento`, `otros`).
+  - **Emisor / doctor dueño del gasto** (`attributed_issuer_id` = `tax_issuer_id`) o casilla
+    **Gasto compartido de la clínica** (`is_shared`, con emisor NULL). El gasto general de la
+    clínica se prorratea entre doctores.
+  - **Tipo de comprobante** (`factura`, `boleta_resimple`, `autofactura`, `exterior`,
+    `sin_comprobante`) con consulta de RUC en Tu RUC (mismo `RucLookupField`). Solo `factura`,
+    `autofactura` y `exterior` pueden marcar **Computa IVA crédito (Form. 120)**; el resto se
+    guarda con `deductible_iva = false`. El CHECK `expense_invoices_deductible_doc_check` lo
+    refuerza en la base.
+  - El desglose de IVA incluido (10 % ÷ 11, 5 % ÷ 21 y exenta) se sigue calculando en el cliente
+    con `computeVatBreakdown` y se valida en `saveExpenseInvoice`.
+- **Listado de gastos (`ExpensesTable` + filtros en `InvoicingPage`):** cada fila muestra ámbito,
+  «Compartido», categoría, comprobante y si computa IVA crédito. Los filtros permiten acotar por
+  **Emisor / Doctor** (incluye «Compartidos / clínica»), **Período (mes)**, **Tipo** (directas,
+  indirectas, compartidas) y **Solo deducibles de IVA**; el total de la cabecera refleja el
+  subconjunto filtrado.
+- **Balance individual / consolidado (`accounting-metrics.ts`):**
+  - Selector de **Doctor / Emisor** (o *Consolidado Clínica*) y **Período** (mes, trimestre, año o
+    rango de fechas) con navegación anterior/siguiente. Los límites se comparan con claves de día
+    **local** (`getInvoiceDayKey` sobre `issued_at`; `issued_on` para compras).
+  - **Estado de Resultados:** Ingresos facturados (facturas `issued`) − Compras directas = **Margen
+    bruto**; − Compras indirectas propias − prorrateo de gastos compartidos
+    (`tax_issuers.shared_expense_share_pct`) = **Resultado neto (ganancia / pérdida)**.
+  - **Gastos compartidos:** se reparten por `shared_expense_share_pct` (se configura en
+    Configuración → Emisores, campo «Participación en gastos compartidos (%)»). En el consolidado
+    entran al 100 % sin prorrateo. Un gasto sin emisor cuenta como compartido aunque sea de datos
+    viejos.
+  - **Resumen Fiscal de IVA (Borrador Form. 120 DNIT):** IVA Débito Fiscal (10 %/5 % de las ventas
+    emitidas) − IVA Crédito Fiscal (10 %/5 % de compras deducibles y con comprobante legal, también
+    prorrateado si es compartido). El saldo se muestra como **IVA a pagar** o **Saldo a favor**.
+  - **Gastos por categoría:** desglose ordenado de mayor a menor con barra proporcional y % sobre
+    el total de gastos del período.
+- **Exportaciones (`accounting-ledger-export.ts`):**
+  - **Libro de Compras (CSV):** fecha, tipo de documento, timbrado, número, RUC y razón social del
+    proveedor, gravadas 10 %/5 % (base = importe − IVA), IVA 10 %/5 %, exenta, total, IVA crédito,
+    ámbito, categoría, imputación y `% Balance` aplicado. Separador `;` y BOM UTF-8 (Excel /
+    Marangatu RG 90). Archivo `libro-compras-<desde>_<hasta>[-<emisor>].csv`.
+  - **Libro de Ventas (CSV):** reutiliza `buildSalesLedger`/`toSalesLedgerCsv` con las facturas del
+    período y emisor; archivo `libro-ventas-<desde>_<hasta>[-<emisor>].csv`.
+  - **Imprimir Balance A4 (`AccountingPrintModal` + `AccountingBalanceSheet`):** vista previa y
+    hoja A4 con cabecera (doctor/empresa, RUC, período, sello de emisión), Estado de Resultados,
+    Resumen de IVA, gastos por categoría y líneas de firma. Usa el mismo contrato de portal que las
+    facturas: `body > .accounting-print-printonly` con `accounting-print.css`; los tres CSS de
+    impresión (`invoice-print.css`, `anamnesis-print.css`, `accounting-print.css`) se excluyen
+    mutuamente en `@media print`.
+- **Datos y límites:** el balance se calcula en el cliente sobre las filas ya cargadas por el libro
+  (`INVOICES_LIMIT` = 500 facturas, `EXPENSES_LIMIT` = 500 gastos). Si se alcanza el tope, la vista
+  lo advierte; para períodos con más volumen conviene reemplazar las sumas por una función RPC con
+  `sum()` en SQL. PostgREST no expone `sum` y el guaraní no tiene centavos (`roundPYG`).
+- **Compatibilidad:** si la migración contable no está aplicada, `invoicing-service.ts` detecta las
+  columnas faltantes y lee/guarda los gastos con el esquema anterior (categoría `otros`, indirecta,
+  sin prorrateo) sin romper la pantalla.
+
 

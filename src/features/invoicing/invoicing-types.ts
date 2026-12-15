@@ -57,6 +57,17 @@ export type InstallmentStatus = 'pending' | 'partial' | 'paid' | 'overdue'
 /** Tratamiento fiscal del importe facturado. */
 export type VatRate = 'iva_10' | 'iva_5' | 'exempt'
 
+/** Ámbito contable de una compra: directa del rubro o indirecta (operativa). */
+export type ExpenseScope = 'direct' | 'indirect'
+
+/** Comprobante que respalda la compra (solo los fiscales legales dan IVA crédito). */
+export type ExpenseDocumentType =
+  | 'factura'
+  | 'boleta_resimple'
+  | 'autofactura'
+  | 'exterior'
+  | 'sin_comprobante'
+
 /** Emisor de facturas: una persona física o la empresa del consultorio. */
 export type TaxIssuer = {
   id: string
@@ -74,6 +85,11 @@ export type TaxIssuer = {
   /** Perfil del profesional (`profiles.id`) al que pertenece este emisor. */
   linked_user_id: string | null
   notes: string | null
+  /**
+   * Porcentaje (0–100) de los gastos compartidos de la clínica que se descuenta
+   * en el balance individual del doctor (`shared_expense_share_pct`).
+   */
+  shared_expense_share_pct: number
   /** Formato con el que se imprimen sus facturas. */
   print_format: InvoicePrintFormat
   /** `original_only` o `original_duplicate` (cliente + archivo). */
@@ -249,8 +265,18 @@ export type ExpenseInvoice = {
   total: number
   currency: string
   payment_method: PaymentMethod | null
-  /** `null` = gasto general de la clínica. */
+  /** Emisor/doctor dueño del gasto (`tax_issuer_id`); `null` = compartido. */
   attributed_issuer_id: string | null
+  /** Gasto común de la clínica: se prorratea entre doctores. */
+  is_shared: boolean
+  /** Directa (rubro odontológico) o indirecta (operativa/administrativa). */
+  expense_scope: ExpenseScope
+  /** Categoría contable (`insumos_dentales`, `alquiler`, …). */
+  expense_category: string
+  /** Comprobante que respalda la compra. */
+  document_type: ExpenseDocumentType
+  /** `true` = el IVA del comprobante computa como crédito fiscal. */
+  deductible_iva: boolean
   notes: string | null
   created_at: string
   updated_at: string
@@ -264,7 +290,8 @@ export const TAX_ISSUER_BASE_SELECT =
 
 /**
  * Columnas de `tax_issuers` con las preferencias de impresión
- * (`20261113100000_issuer_print_preferences.sql`).
+ * (`20261113100000_issuer_print_preferences.sql`) y la participación en gastos
+ * compartidos (`20261214100000_accounting_mode_paraguay.sql`).
  */
 export const TAX_ISSUER_SELECT = [
   TAX_ISSUER_BASE_SELECT,
@@ -272,6 +299,7 @@ export const TAX_ISSUER_SELECT = [
   'print_copies',
   'print_offset_x_mm',
   'print_offset_y_mm',
+  'shared_expense_share_pct',
 ].join(', ')
 
 /** Columnas de `clinic_tax_settings`. */
@@ -366,8 +394,8 @@ export const INVOICE_SELECT = [
   `installments:invoice_installments(${INSTALLMENT_SELECT})`,
 ].join(', ')
 
-/** Columnas de `expense_invoices` con el emisor imputado embebido. */
-export const EXPENSE_INVOICE_SELECT = [
+/** Columnas base de `expense_invoices` (sin la migración contable). */
+const EXPENSE_INVOICE_BASE_COLUMNS = [
   'id',
   'supplier_name',
   'supplier_ruc',
@@ -388,6 +416,26 @@ export const EXPENSE_INVOICE_SELECT = [
   'notes',
   'created_at',
   'updated_at',
+]
+
+/**
+ * Columnas de `expense_invoices` con la clasificación contable
+ * (`20261214100000_accounting_mode_paraguay.sql`), el emisor imputado y el
+ * cometido del pago.
+ */
+export const EXPENSE_INVOICE_SELECT = [
+  ...EXPENSE_INVOICE_BASE_COLUMNS,
+  'is_shared',
+  'expense_scope',
+  'expense_category',
+  'document_type',
+  'deductible_iva',
+  `attributed_issuer:tax_issuers(${ISSUER_EMBED})`,
+].join(', ')
+
+/** Columnas de `expense_invoices` sin las columnas contables (fallback). */
+export const EXPENSE_INVOICE_LEGACY_SELECT = [
+  ...EXPENSE_INVOICE_BASE_COLUMNS,
   `attributed_issuer:tax_issuers(${ISSUER_EMBED})`,
 ].join(', ')
 
@@ -561,16 +609,140 @@ export const INSTALLMENT_STATUS_META: Record<
   overdue: { label: 'Vencida', badge: 'bg-rose-50 text-rose-700 ring-rose-200' },
 }
 
-/** Categorías sugeridas para clasificar el gasto. */
-export const EXPENSE_KIND_OPTIONS = [
-  'Insumos y materiales',
-  'Alquiler',
-  'Servicios básicos',
-  'Sueldos y honorarios',
-  'Mantenimiento',
-  'Impuestos y tasas',
-  'Otros',
+// -----------------------------------------------------------------------------
+// Clasificación contable de compras y gastos (Modo Contable Paraguay · DNIT)
+// -----------------------------------------------------------------------------
+
+export const EXPENSE_SCOPE_OPTIONS: {
+  value: ExpenseScope
+  label: string
+  description: string
+}[] = [
+  {
+    value: 'direct',
+    label: 'Directa (rubro odontológico)',
+    description: 'Insumos, laboratorio, instrumental y comisiones del servicio odontológico.',
+  },
+  {
+    value: 'indirect',
+    label: 'Indirecta (operativa)',
+    description: 'Alquiler, servicios, sueldos, limpieza, marketing y administración.',
+  },
 ]
+
+export const EXPENSE_SCOPE_LABELS: Record<ExpenseScope, string> = {
+  direct: 'Directa',
+  indirect: 'Indirecta',
+}
+
+/** Categorías sugeridas por ámbito; el selector filtra según Directa/Indirecta. */
+export const EXPENSE_SCOPE_CATEGORIES: Record<ExpenseScope, string[]> = {
+  direct: ['insumos_dentales', 'laboratorio', 'instrumental', 'comisiones'],
+  indirect: [
+    'alquiler',
+    'servicios_basicos',
+    'sueldos_ips',
+    'limpieza',
+    'marketing',
+    'honorarios_contables',
+    'mantenimiento',
+    'otros',
+  ],
+}
+
+export const EXPENSE_CATEGORY_LABELS: Record<string, string> = {
+  insumos_dentales: 'Insumos dentales',
+  laboratorio: 'Laboratorio / prótesis',
+  instrumental: 'Instrumental',
+  comisiones: 'Comisiones profesionales',
+  alquiler: 'Alquiler',
+  servicios_basicos: 'Servicios básicos',
+  sueldos_ips: 'Sueldos y aportes (IPS)',
+  limpieza: 'Limpieza y esterilización',
+  marketing: 'Marketing y publicidad',
+  honorarios_contables: 'Honorarios contables',
+  mantenimiento: 'Mantenimiento y reparaciones',
+  otros: 'Otros',
+}
+
+export const EXPENSE_DOCUMENT_TYPE_OPTIONS: {
+  value: ExpenseDocumentType
+  label: string
+  description: string
+  allowsIvaCredit: boolean
+}[] = [
+  {
+    value: 'factura',
+    label: 'Factura',
+    description: 'Comprobante legal con IVA discriminado: genera IVA crédito.',
+    allowsIvaCredit: true,
+  },
+  {
+    value: 'autofactura',
+    label: 'Autofactura',
+    description: 'Comprobante emitido por el comprador (RG 90): genera IVA crédito.',
+    allowsIvaCredit: true,
+  },
+  {
+    value: 'exterior',
+    label: 'Comprobante del exterior',
+    description: 'Importación o proveedor del exterior: respalda el crédito.',
+    allowsIvaCredit: true,
+  },
+  {
+    value: 'boleta_resimple',
+    label: 'Boleta resimple',
+    description: 'No discrimina IVA: no genera crédito fiscal (cargala como exenta).',
+    allowsIvaCredit: false,
+  },
+  {
+    value: 'sin_comprobante',
+    label: 'Sin comprobante',
+    description: 'Gasto sin respaldo fiscal: no genera IVA crédito.',
+    allowsIvaCredit: false,
+  },
+]
+
+export const EXPENSE_DOCUMENT_TYPE_LABELS: Record<ExpenseDocumentType, string> = {
+  factura: 'Factura',
+  boleta_resimple: 'Boleta resimple',
+  autofactura: 'Autofactura',
+  exterior: 'Comprobante del exterior',
+  sin_comprobante: 'Sin comprobante',
+}
+
+/** `true` cuando el comprobante puede computar IVA crédito (factura, autofactura, exterior). */
+export function expenseDocumentAllowsIvaCredit(type: string | null | undefined): boolean {
+  return (
+    EXPENSE_DOCUMENT_TYPE_OPTIONS.find((option) => option.value === type)?.allowsIvaCredit ??
+    false
+  )
+}
+
+/** Normaliza el tipo de comprobante guardado (tolera datos viejos o desconocidos). */
+export function normalizeExpenseDocumentType(value: unknown): ExpenseDocumentType {
+  return (
+    EXPENSE_DOCUMENT_TYPE_OPTIONS.find((option) => option.value === value)?.value ?? 'factura'
+  )
+}
+
+/** Nombre visible de la categoría contable. */
+export function getExpenseCategoryLabel(category: string | null | undefined): string {
+  if (!category) return EXPENSE_CATEGORY_LABELS.otros
+
+  return EXPENSE_CATEGORY_LABELS[category] ?? category
+}
+
+/**
+ * `true` cuando el gasto es común de la clínica (se prorratea entre doctores).
+ * Los gastos viejos sin emisor se consideran compartidos aunque no tengan la
+ * bandera `is_shared`.
+ */
+export function isSharedExpense(
+  expense: Pick<ExpenseInvoice, 'is_shared' | 'attributed_issuer_id'>,
+): boolean {
+  return expense.is_shared || !expense.attributed_issuer_id
+}
 
 
 /** Nombre visible del emisor (el que se imprime en la factura). */
@@ -798,12 +970,14 @@ export function getOccasionalCustomer(
   }
 }
 
-/** A quién se imputó el gasto: la clínica o un emisor/doctor. */
+/** A quién se imputó el gasto: la clínica (compartido) o un emisor/doctor. */
 export function getExpenseAttributionLabel(
-  expense: Pick<ExpenseInvoice, 'attributed_issuer'>,
+  expense: Pick<ExpenseInvoice, 'attributed_issuer' | 'is_shared' | 'attributed_issuer_id'>,
 ): string {
-  return expense.attributed_issuer
-    ? getIssuerName(expense.attributed_issuer)
+  if (expense.attributed_issuer) return getIssuerName(expense.attributed_issuer)
+
+  return expense.is_shared || !expense.attributed_issuer_id
+    ? 'Compartido de la clínica'
     : 'Clínica (general)'
 }
 

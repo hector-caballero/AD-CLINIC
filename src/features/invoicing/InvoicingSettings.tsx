@@ -431,6 +431,9 @@ function IssuerRow({
         </p>
         <p className="mt-0.5 truncate text-[11px] text-slate-400">
           {describeIssuerPrintSettings(issuer)}
+          {issuer.shared_expense_share_pct > 0
+            ? ` · Gastos compartidos: ${issuer.shared_expense_share_pct} %`
+            : ''}
         </p>
       </div>
 

@@ -148,7 +148,8 @@ export function toSalesLedgerExcel(ledger: SalesLedger): string {
 </Workbook>`
 }
 
-function downloadFile(content: string, fileName: string, mimeType: string): void {
+/** Descarga un archivo de texto generado en el cliente (Blob + enlace temporal). */
+export function downloadTextFile(content: string, fileName: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
@@ -167,7 +168,7 @@ export function downloadSalesLedgerCsv(
   invoices: Invoice[],
   options: SalesLedgerOptions = {},
 ): void {
-  downloadFile(
+  downloadTextFile(
     toSalesLedgerCsv(buildSalesLedger(invoices, options)),
     `libro-ventas-${getTodayKey()}.csv`,
     'text/csv;charset=utf-8',
@@ -179,7 +180,7 @@ export function downloadSalesLedgerExcel(
   invoices: Invoice[],
   options: SalesLedgerOptions = {},
 ): void {
-  downloadFile(
+  downloadTextFile(
     toSalesLedgerExcel(buildSalesLedger(invoices, options)),
     `libro-ventas-${getTodayKey()}.xls`,
     'application/vnd.ms-excel;charset=utf-8',

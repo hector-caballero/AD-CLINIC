@@ -1,6 +1,11 @@
 import { supabase } from '../../lib/supabase'
 import type { PaymentMethod, TransactionStatus, TransactionType } from '../cash/cash-types'
-import { autoFormatRuc, isValidRuc, RUC_FORMAT_HINT } from './invoicing-format'
+import {
+  autoFormatRuc,
+  isValidRuc,
+  normalizeSharePct,
+  RUC_FORMAT_HINT,
+} from './invoicing-format'
 import { toInvoicingError } from './invoicing-errors'
 import type { InstallmentDraft } from './invoicing-payments'
 import { computeInvoiceBreakdown, computeVatBreakdown } from './invoicing-tax'
@@ -11,6 +16,8 @@ import {
 } from './invoicing-print'
 import {
   CLINIC_TAX_SETTINGS_SELECT,
+  EXPENSE_CATEGORY_LABELS,
+  EXPENSE_INVOICE_LEGACY_SELECT,
   EXPENSE_INVOICE_SELECT,
   INVOICE_SELECT,
   INSTALLMENT_SELECT,
@@ -18,9 +25,13 @@ import {
   TAX_ISSUER_BASE_SELECT,
   TAX_ISSUER_SELECT,
   TIMBRADO_SELECT,
+  expenseDocumentAllowsIvaCredit,
   getInvoicePaymentState,
+  normalizeExpenseDocumentType,
   type ClinicTaxSettings,
+  type ExpenseDocumentType,
   type ExpenseInvoice,
+  type ExpenseScope,
   type Invoice,
   type InvoiceCashPaymentInput,
   type InvoiceCondition,
@@ -116,6 +127,10 @@ function normalizeInvoice(row: Invoice): Invoice {
 }
 
 function normalizeExpense(row: ExpenseInvoice): ExpenseInvoice {
+  const documentType = normalizeExpenseDocumentType(row.document_type)
+  const attributedIssuerId = row.attributed_issuer_id ?? null
+  const isShared = row.is_shared ?? !attributedIssuerId
+
   return {
     ...row,
     amount_10: toNumber(row.amount_10),
@@ -124,6 +139,15 @@ function normalizeExpense(row: ExpenseInvoice): ExpenseInvoice {
     iva_10: toNumber(row.iva_10),
     iva_5: toNumber(row.iva_5),
     total: toNumber(row.total),
+    attributed_issuer_id: attributedIssuerId,
+    is_shared: isShared || !attributedIssuerId,
+    expense_scope: row.expense_scope === 'direct' ? 'direct' : 'indirect',
+    expense_category: row.expense_category?.trim() || 'otros',
+    document_type: documentType,
+    deductible_iva:
+      row.deductible_iva === null || row.deductible_iva === undefined
+        ? expenseDocumentAllowsIvaCredit(documentType)
+        : row.deductible_iva && expenseDocumentAllowsIvaCredit(documentType),
     attributed_issuer: firstOf(
       row.attributed_issuer as InvoiceIssuerRef | InvoiceIssuerRef[] | null,
     ),
@@ -192,8 +216,9 @@ export async function saveClinicTaxSettings(
 // -----------------------------------------------------------------------------
 
 /**
- * `true` cuando la migración de preferencias de impresión todavía no se aplicó:
- * se sigue operando con los valores por defecto en lugar de romper la pantalla.
+ * `true` cuando la migración de preferencias de impresión (o la de modo
+ * contable) todavía no se aplicó: se sigue operando con los valores por
+ * defecto en lugar de romper la pantalla.
  */
 function isMissingPrintColumns(error: {
   code?: string
@@ -202,21 +227,32 @@ function isMissingPrintColumns(error: {
 }): boolean {
   if (error.code === '42703' || error.code === 'PGRST204') return true
 
-  return /print_format|print_copies|print_offset/i.test(
+  return /print_format|print_copies|print_offset|shared_expense_share_pct/i.test(
     `${error.message ?? ''} ${error.details ?? ''}`,
   )
 }
 
-/** Fila de emisor tal como puede venir de la base (con o sin la migración). */
+/** Fila de emisor tal como puede venir de la base (con o sin las migraciones). */
 type TaxIssuerRow = Omit<
   TaxIssuer,
-  'print_format' | 'print_copies' | 'print_offset_x_mm' | 'print_offset_y_mm'
+  | 'print_format'
+  | 'print_copies'
+  | 'print_offset_x_mm'
+  | 'print_offset_y_mm'
+  | 'shared_expense_share_pct'
 > &
   Partial<
-    Pick<TaxIssuer, 'print_format' | 'print_copies' | 'print_offset_x_mm' | 'print_offset_y_mm'>
+    Pick<
+      TaxIssuer,
+      | 'print_format'
+      | 'print_copies'
+      | 'print_offset_x_mm'
+      | 'print_offset_y_mm'
+      | 'shared_expense_share_pct'
+    >
   >
 
-/** Completa las preferencias de impresión con los valores por defecto. */
+/** Completa las preferencias de impresión y la participación con los valores por defecto. */
 function withPrintDefaults(row: TaxIssuerRow): TaxIssuer {
   return {
     ...row,
@@ -224,6 +260,7 @@ function withPrintDefaults(row: TaxIssuerRow): TaxIssuer {
     print_copies: normalizePrintCopies(row.print_copies),
     print_offset_x_mm: normalizePrintOffset(row.print_offset_x_mm ?? 0),
     print_offset_y_mm: normalizePrintOffset(row.print_offset_y_mm ?? 0),
+    shared_expense_share_pct: normalizeSharePct(row.shared_expense_share_pct ?? 0),
   }
 }
 
@@ -264,6 +301,8 @@ export type TaxIssuerInput = {
   print_copies?: InvoicePrintCopies
   print_offset_x_mm?: number
   print_offset_y_mm?: number
+  /** Participación (0–100) en los gastos compartidos de la clínica. */
+  shared_expense_share_pct?: number
 }
 
 /** Convierte un emisor guardado en la entrada editable del formulario. */
@@ -283,6 +322,7 @@ export function toTaxIssuerInput(issuer: TaxIssuer): TaxIssuerInput {
     print_copies: issuer.print_copies,
     print_offset_x_mm: issuer.print_offset_x_mm,
     print_offset_y_mm: issuer.print_offset_y_mm,
+    shared_expense_share_pct: issuer.shared_expense_share_pct,
   }
 }
 
@@ -311,10 +351,14 @@ function normalizeIssuerInput(input: TaxIssuerInput): TaxIssuerInput {
     print_copies: normalizePrintCopies(input.print_copies),
     print_offset_x_mm: normalizePrintOffset(input.print_offset_x_mm ?? 0),
     print_offset_y_mm: normalizePrintOffset(input.print_offset_y_mm ?? 0),
+    shared_expense_share_pct: normalizeSharePct(input.shared_expense_share_pct ?? 0),
   }
 }
 
-/** Payload sin las columnas nuevas (para bases sin la migración aplicada). */
+/**
+ * Payload sin las columnas nuevas de impresión y participación (para bases sin
+ * las migraciones aplicadas).
+ */
 function withoutPrintPreferences(input: TaxIssuerInput) {
   return {
     kind: input.kind,
@@ -993,6 +1037,22 @@ export async function planInvoiceInstallments(
 // Facturas de gastos (egresos)
 // -----------------------------------------------------------------------------
 
+/**
+ * `true` cuando la migración contable todavía no se aplicó a `expense_invoices`:
+ * se guarda y lee con las columnas viejas y los valores por defecto.
+ */
+function isMissingExpenseAccountingColumns(error: {
+  code?: string
+  message?: string
+  details?: string | null
+}): boolean {
+  if (error.code === '42703' || error.code === 'PGRST204') return true
+
+  return /is_shared|expense_scope|expense_category|document_type|deductible_iva/i.test(
+    `${error.message ?? ''} ${error.details ?? ''}`,
+  )
+}
+
 export async function fetchExpenseInvoices(
   limit = EXPENSES_LIMIT,
 ): Promise<ExpenseInvoice[]> {
@@ -1003,9 +1063,19 @@ export async function fetchExpenseInvoices(
     .order('created_at', { ascending: false })
     .limit(limit)
 
-  if (error) throw toInvoicingError(error)
+  if (!error) return asArray<ExpenseInvoice>(data).map(normalizeExpense)
+  if (!isMissingExpenseAccountingColumns(error)) throw toInvoicingError(error)
 
-  return asArray<ExpenseInvoice>(data).map(normalizeExpense)
+  const fallback = await supabase
+    .from('expense_invoices')
+    .select(EXPENSE_INVOICE_LEGACY_SELECT)
+    .order('issued_on', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(limit)
+
+  if (fallback.error) throw toInvoicingError(fallback.error)
+
+  return asArray<ExpenseInvoice>(fallback.data).map(normalizeExpense)
 }
 
 export type ExpenseInvoiceInput = {
@@ -1013,6 +1083,7 @@ export type ExpenseInvoiceInput = {
   supplier_ruc: string | null
   timbrado_number: string | null
   invoice_number: string
+  /** Texto legible de la categoría (espejo de `expense_category`). */
   expense_kind: string | null
   issued_on: string
   description: string | null
@@ -1021,15 +1092,27 @@ export type ExpenseInvoiceInput = {
   amount5: number
   exempt: number
   payment_method: PaymentMethod | null
-  /** `null` = gasto general de la clínica. */
+  /** Emisor/doctor dueño del gasto; `null` = compartido o gasto general. */
   attributed_issuer_id: string | null
+  /** Gasto común de la clínica que se prorratea entre doctores. */
+  is_shared?: boolean
+  /** Directa (rubro odontológico) o indirecta (operativa). */
+  expense_scope?: ExpenseScope
+  /** Categoría contable (`insumos_dentales`, `alquiler`, …). */
+  expense_category?: string
+  /** Comprobante que respalda la compra. */
+  document_type?: ExpenseDocumentType
+  /** `true` = el IVA computa como crédito fiscal (solo comprobantes legales). */
+  deductible_iva?: boolean
   notes: string | null
 }
 
 /**
  * Alta o edición de una factura de gasto.
  * El total y el IVA despejado se calculan siempre en el cliente con los
- * divisores de la SET (no se confía en lo que venga del formulario).
+ * divisores de la SET (no se confía en lo que venga del formulario). La
+ * clasificación contable (ámbito, categoría, comprobante, IVA crédito y
+ * prorrateo) se normaliza acá antes de guardar.
  */
 export async function saveExpenseInvoice(
   input: ExpenseInvoiceInput,
@@ -1050,12 +1133,28 @@ export async function saveExpenseInvoice(
   }
   if (breakdown.total <= 0) throw new Error('El total del gasto debe ser mayor a cero.')
 
-  const payload = {
+  const isShared = input.is_shared === true
+  const attributedIssuerId = isShared ? null : (input.attributed_issuer_id || null)
+
+  if (!isShared && !attributedIssuerId) {
+    throw new Error(
+      'Elegí el emisor/doctor al que se imputa el gasto o marcalo como gasto compartido de la clínica.',
+    )
+  }
+
+  const documentType = normalizeExpenseDocumentType(input.document_type ?? 'factura')
+  const scope: ExpenseScope = input.expense_scope === 'direct' ? 'direct' : 'indirect'
+  const category = input.expense_category?.trim() || 'otros'
+  const categoryLabel = EXPENSE_CATEGORY_LABELS[category] ?? category
+  const deductibleIva =
+    expenseDocumentAllowsIvaCredit(documentType) && input.deductible_iva !== false
+
+  const legacyPayload = {
     supplier_name: supplierName,
     supplier_ruc: input.supplier_ruc?.trim() || null,
     timbrado_number: input.timbrado_number?.trim() || null,
     invoice_number: invoiceNumber,
-    expense_kind: input.expense_kind?.trim() || null,
+    expense_kind: input.expense_kind?.trim() || categoryLabel,
     issued_on: input.issued_on,
     description: input.description?.trim() || null,
     amount_10: breakdown.amount10,
@@ -1066,34 +1165,55 @@ export async function saveExpenseInvoice(
     total: breakdown.total,
     currency: 'PYG',
     payment_method: input.payment_method,
-    attributed_issuer_id: input.attributed_issuer_id || null,
+    attributed_issuer_id: attributedIssuerId,
     notes: input.notes?.trim() || null,
   }
 
-  if (expenseId) {
-    const { data, error } = await supabase
-      .from('expense_invoices')
-      .update(payload)
-      .eq('id', expenseId)
-      .select(EXPENSE_INVOICE_SELECT)
-      .single()
-
-    if (error) throw toInvoicingError(error)
-    if (!data) throw new Error('No se recibió el gasto actualizado. Recargá la lista.')
-
-    return normalizeExpense(asRow<ExpenseInvoice>(data))
+  const payload = {
+    ...legacyPayload,
+    is_shared: isShared,
+    expense_scope: scope,
+    expense_category: category,
+    document_type: documentType,
+    deductible_iva: deductibleIva,
   }
 
-  const { data, error } = await supabase
-    .from('expense_invoices')
-    .insert(payload)
-    .select(EXPENSE_INVOICE_SELECT)
-    .single()
+  async function writeOnce(body: Record<string, unknown>, select: string) {
+    if (expenseId) {
+      return await supabase
+        .from('expense_invoices')
+        .update(body)
+        .eq('id', expenseId)
+        .select(select)
+        .single()
+    }
 
-  if (error) throw toInvoicingError(error)
-  if (!data) throw new Error('No se recibió el gasto guardado. Recargá la lista.')
+    return await supabase.from('expense_invoices').insert(body).select(select).single()
+  }
 
-  return normalizeExpense(asRow<ExpenseInvoice>(data))
+  const missingRowMessage = expenseId
+    ? 'No se recibió el gasto actualizado. Recargá la lista.'
+    : 'No se recibió el gasto guardado. Recargá la lista.'
+
+  const primary = await writeOnce(payload, EXPENSE_INVOICE_SELECT)
+
+  if (!primary.error) {
+    if (!primary.data) throw new Error(missingRowMessage)
+
+    return normalizeExpense(asRow<ExpenseInvoice>(primary.data))
+  }
+
+  if (!isMissingExpenseAccountingColumns(primary.error)) {
+    throw toInvoicingError(primary.error)
+  }
+
+  // Base sin la migración contable: se guarda lo que entiende el esquema viejo.
+  const fallback = await writeOnce(legacyPayload, EXPENSE_INVOICE_LEGACY_SELECT)
+
+  if (fallback.error) throw toInvoicingError(fallback.error)
+  if (!fallback.data) throw new Error(missingRowMessage)
+
+  return normalizeExpense(asRow<ExpenseInvoice>(fallback.data))
 }
 
 export async function deleteExpenseInvoice(expenseId: string): Promise<void> {

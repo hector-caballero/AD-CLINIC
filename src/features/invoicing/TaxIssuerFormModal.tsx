@@ -13,7 +13,7 @@ import {
 import { Modal } from '../../components/ui/Modal'
 import { formatPhonePY } from '../../lib/format'
 import { useStaffDirectory } from '../team/staff-directory'
-import { autoFormatRuc, isValidRuc, RUC_FORMAT_HINT } from './invoicing-format'
+import { autoFormatRuc, isValidRuc, normalizeSharePct, RUC_FORMAT_HINT } from './invoicing-format'
 import {
   INVOICE_PRINT_COPY_OPTIONS,
   INVOICE_PRINT_FORMAT_OPTIONS,
@@ -71,6 +71,7 @@ export function TaxIssuerFormModal({ issuer = null, onClose, onSaved }: TaxIssue
   const [linkedUserId, setLinkedUserId] = useState(issuer?.linked_user_id ?? '')
   const [isActive, setIsActive] = useState(issuer?.is_active ?? true)
   const [notes, setNotes] = useState(issuer?.notes ?? '')
+  const [sharePct, setSharePct] = useState(String(issuer?.shared_expense_share_pct ?? 0))
 
   const [printFormat, setPrintFormat] = useState<InvoicePrintFormat>(
     issuer?.print_format ?? 'autoimpresor_a4',
@@ -113,6 +114,7 @@ export function TaxIssuerFormModal({ issuer = null, onClose, onSaved }: TaxIssue
       print_copies: printCopies,
       print_offset_x_mm: normalizePrintOffset(printOffsetX),
       print_offset_y_mm: normalizePrintOffset(printOffsetY),
+      shared_expense_share_pct: normalizeSharePct(sharePct),
     }
 
     try {
@@ -323,6 +325,27 @@ export function TaxIssuerFormModal({ issuer = null, onClose, onSaved }: TaxIssue
             <p className={HELP_CLASS}>
               Al facturar un tratamiento de este profesional se propone su emisor. Solo aplica en
               modo multi-emisor.
+            </p>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label htmlFor="issuer-shared-pct" className={LABEL_CLASS}>
+              Participación en gastos compartidos (%)
+            </label>
+            <input
+              id="issuer-shared-pct"
+              type="text"
+              inputMode="decimal"
+              value={sharePct}
+              onChange={(event) => setSharePct(event.target.value)}
+              onBlur={() => setSharePct(String(normalizeSharePct(sharePct)))}
+              disabled={isSaving}
+              placeholder="0"
+              className={INPUT_CLASS}
+            />
+            <p className={HELP_CLASS}>
+              Porcentaje (0 a 100) de los gastos compartidos de la clínica que se descuenta en el
+              balance individual de este doctor. 0 = no participa del prorrateo.
             </p>
           </div>
 

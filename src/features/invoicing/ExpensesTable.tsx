@@ -2,7 +2,15 @@ import { Pencil, Trash2 } from 'lucide-react'
 import { formatPYG, formatShortDate } from '../../lib/format'
 import { PAYMENT_METHOD_LABELS } from '../cash/cash-types'
 import { getStoredIvaTotal } from './invoicing-tax'
-import { getExpenseAttributionLabel, type ExpenseInvoice } from './invoicing-types'
+import {
+  EXPENSE_DOCUMENT_TYPE_LABELS,
+  EXPENSE_SCOPE_LABELS,
+  expenseDocumentAllowsIvaCredit,
+  getExpenseAttributionLabel,
+  getExpenseCategoryLabel,
+  isSharedExpense,
+  type ExpenseInvoice,
+} from './invoicing-types'
 
 type ExpensesTableProps = {
   expenses: ExpenseInvoice[]
@@ -12,13 +20,33 @@ type ExpensesTableProps = {
 
 const HEAD_CLASS = 'px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500'
 
+/** Badge de ámbito/crédito: Directa verde, Indirecta gris, Compartido ámbar. */
+function ScopeBadge({ expense }: { expense: ExpenseInvoice }) {
+  const shared = isSharedExpense(expense)
+  const direct = expense.expense_scope === 'direct'
+
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${
+        direct
+          ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+          : 'bg-slate-100 text-slate-600 ring-slate-200'
+      }`}
+    >
+      {EXPENSE_SCOPE_LABELS[expense.expense_scope]}
+      {shared ? ' · Compartido' : ''}
+    </span>
+  )
+}
+
 /**
  * Facturas de gasto (compras del consultorio).
  *
  * A diferencia de las facturas emitidas, un gasto sí se puede corregir o
  * borrar: no tiene numeración fiscal propia ni efectos sobre el correlativo
- * de la SET. La columna «Imputado» dice si el gasto es general de la clínica
- * o de un emisor concreto (útil para repartir costos en modo multi-emisor).
+ * de la SET. Cada fila muestra su clasificación contable: ámbito (Directa /
+ * Indirecta), si es compartido de la clínica, categoría, comprobante y si
+ * computa IVA crédito (Modo Contable Paraguay · DNIT).
  */
 export function ExpensesTable({ expenses, onEdit, onDelete }: ExpensesTableProps) {
   return (
@@ -36,6 +64,9 @@ export function ExpensesTable({ expenses, onEdit, onDelete }: ExpensesTableProps
               </th>
               <th scope="col" className={HEAD_CLASS}>
                 Comprobante
+              </th>
+              <th scope="col" className={HEAD_CLASS}>
+                Clasificación
               </th>
               <th scope="col" className={HEAD_CLASS}>
                 Imputado a
@@ -73,11 +104,21 @@ export function ExpensesTable({ expenses, onEdit, onDelete }: ExpensesTableProps
                       Timbrado {expense.timbrado_number}
                     </p>
                   )}
-                  {expense.expense_kind && (
-                    <p className="mt-0.5 truncate text-[11px] text-slate-400">
-                      {expense.expense_kind}
-                    </p>
-                  )}
+                </td>
+
+                <td className="px-4 py-3">
+                  <ScopeBadge expense={expense} />
+                  <p className="mt-1 max-w-40 truncate text-xs text-slate-700">
+                    {expense.expense_category === 'otros' && expense.expense_kind
+                      ? expense.expense_kind
+                      : getExpenseCategoryLabel(expense.expense_category)}
+                  </p>
+                  <p className="mt-0.5 max-w-40 truncate text-[11px] text-slate-400">
+                    {EXPENSE_DOCUMENT_TYPE_LABELS[expense.document_type]} ·{' '}
+                    {expense.deductible_iva && expenseDocumentAllowsIvaCredit(expense.document_type)
+                      ? 'IVA crédito'
+                      : 'Sin IVA crédito'}
+                  </p>
                 </td>
 
                 <td className="px-4 py-3">
@@ -141,9 +182,29 @@ export function ExpensesTable({ expenses, onEdit, onDelete }: ExpensesTableProps
                   {expense.invoice_number}
                 </p>
                 <p className="mt-0.5 truncate text-xs text-slate-500">
-                  {getExpenseAttributionLabel(expense)}
-                  {expense.expense_kind ? ` · ${expense.expense_kind}` : ''}
+                  {getExpenseAttributionLabel(expense)} ·{' '}
+                  {expense.expense_category === 'otros' && expense.expense_kind
+                    ? expense.expense_kind
+                    : getExpenseCategoryLabel(expense.expense_category)}
                 </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                  <ScopeBadge expense={expense} />
+                  <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200">
+                    {EXPENSE_DOCUMENT_TYPE_LABELS[expense.document_type]}
+                  </span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ${
+                      expense.deductible_iva &&
+                      expenseDocumentAllowsIvaCredit(expense.document_type)
+                        ? 'bg-sky-50 text-sky-700 ring-sky-200'
+                        : 'bg-slate-100 text-slate-500 ring-slate-200'
+                    }`}
+                  >
+                    {expense.deductible_iva && expenseDocumentAllowsIvaCredit(expense.document_type)
+                      ? 'IVA crédito'
+                      : 'Sin IVA crédito'}
+                  </span>
+                </div>
               </div>
               <div className="shrink-0 text-right">
                 <p className="whitespace-nowrap text-sm font-semibold tabular-nums text-slate-900">

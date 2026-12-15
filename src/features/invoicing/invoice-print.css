@@ -54,7 +54,9 @@
    * (`anamnesis-print-printonly`) para que ambas impresiones convivan: cada
    * hoja se muestra desde su propio `@media print`.
    */
-  body > *:not(.invoice-print-printonly):not(.anamnesis-print-printonly) {
+  body > *:not(.invoice-print-printonly):not(.anamnesis-print-printonly):not(
+      .accounting-print-printonly
+    ) {
     display: none !important;
   }
 

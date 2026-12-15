@@ -14,6 +14,7 @@ import {
 import { useSearchParams } from 'react-router-dom'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { formatPYG } from '../lib/format'
+import { AccountingBalanceView } from '../features/accounting/AccountingBalanceView'
 import { CancelInvoiceModal } from '../features/invoicing/CancelInvoiceModal'
 import { ExpenseInvoiceFormModal } from '../features/invoicing/ExpenseInvoiceFormModal'
 import { ExpensesTable } from '../features/invoicing/ExpensesTable'
@@ -24,8 +25,13 @@ import { InvoicingSettings } from '../features/invoicing/InvoicingSettings'
 import { InvoicesTable } from '../features/invoicing/InvoicesTable'
 import { deleteExpenseInvoice } from '../features/invoicing/invoicing-service'
 import {
+  EXPENSE_DOCUMENT_TYPE_LABELS,
+  expenseDocumentAllowsIvaCredit,
+  getExpenseCategoryLabel,
   getInvoiceBalance,
+  getIssuerName,
   getOccasionalCustomer,
+  isSharedExpense,
   type ExpenseInvoice,
   type Invoice,
 } from '../features/invoicing/invoicing-types'
@@ -39,13 +45,17 @@ import { getPatientFullName } from '../features/patients/patient-types'
 import { usePatients } from '../features/patients/usePatients'
 import { useAssistantPatient } from '../features/voice-assistant/assistant-context'
 
-type LedgerTab = 'invoices' | 'expenses' | 'settings'
+type LedgerTab = 'invoices' | 'expenses' | 'accounting' | 'settings'
 
 const TABS: { value: LedgerTab; label: string }[] = [
   { value: 'invoices', label: 'Facturas' },
   { value: 'expenses', label: 'Gastos' },
+  { value: 'accounting', label: 'Contabilidad / Balance' },
   { value: 'settings', label: 'Configuración' },
 ]
+
+/** Tipo de compra del filtro de gastos: ámbito o gastos compartidos. */
+type ExpenseTypeFilter = 'all' | 'direct' | 'indirect' | 'shared'
 
 const PRIMARY_BUTTON_CLASS =
   'inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-ink-950 shadow-sm shadow-brand-500/30 ring-1 ring-brand-600/25 transition-colors hover:bg-brand-400 disabled:cursor-not-allowed disabled:opacity-70'
@@ -84,6 +94,12 @@ export default function InvoicingPage() {
   const [isDeleting, setIsDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+
+  // Filtros contables del listado de compras/gastos.
+  const [expenseIssuerFilter, setExpenseIssuerFilter] = useState('all')
+  const [expenseTypeFilter, setExpenseTypeFilter] = useState<ExpenseTypeFilter>('all')
+  const [expenseMonth, setExpenseMonth] = useState('')
+  const [onlyDeductible, setOnlyDeductible] = useState(false)
 
   const { setActivePatient } = useAssistantPatient()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -153,21 +169,63 @@ export default function InvoicingPage() {
   const visibleExpenses = useMemo(() => {
     const term = expenseQuery.trim().toLowerCase()
 
-    if (!term) return ledger.expenses
+    return ledger.expenses.filter((expense) => {
+      if (expenseMonth && !expense.issued_on.startsWith(expenseMonth)) return false
 
-    return ledger.expenses.filter((expense) =>
-      [
+      if (expenseTypeFilter === 'direct' && expense.expense_scope !== 'direct') return false
+      if (expenseTypeFilter === 'indirect' && expense.expense_scope !== 'indirect') return false
+      if (expenseTypeFilter === 'shared' && !isSharedExpense(expense)) return false
+
+      if (expenseIssuerFilter === 'shared' && !isSharedExpense(expense)) return false
+      if (
+        expenseIssuerFilter !== 'all' &&
+        expenseIssuerFilter !== 'shared' &&
+        expense.attributed_issuer_id !== expenseIssuerFilter
+      ) {
+        return false
+      }
+
+      if (
+        onlyDeductible &&
+        !(expense.deductible_iva && expenseDocumentAllowsIvaCredit(expense.document_type))
+      ) {
+        return false
+      }
+
+      if (!term) return true
+
+      return [
         expense.supplier_name,
         expense.supplier_ruc ?? '',
         expense.invoice_number,
         expense.expense_kind ?? '',
+        getExpenseCategoryLabel(expense.expense_category),
+        EXPENSE_DOCUMENT_TYPE_LABELS[expense.document_type],
         expense.attributed_issuer?.display_name ?? '',
       ]
         .join(' ')
         .toLowerCase()
-        .includes(term),
-    )
-  }, [expenseQuery, ledger.expenses])
+        .includes(term)
+    })
+  }, [
+    expenseIssuerFilter,
+    expenseMonth,
+    expenseQuery,
+    expenseTypeFilter,
+    ledger.expenses,
+    onlyDeductible,
+  ])
+
+  const expenseFiltersActive =
+    expenseIssuerFilter !== 'all' ||
+    expenseTypeFilter !== 'all' ||
+    expenseMonth !== '' ||
+    onlyDeductible
+
+  const visibleExpensesTotal = useMemo(
+    () => visibleExpenses.reduce((total, expense) => total + expense.total, 0),
+    [visibleExpenses],
+  )
 
   const issuedTotal = useMemo(
     () =>
@@ -175,11 +233,6 @@ export default function InvoicingPage() {
         .filter((invoice) => invoice.status === 'issued')
         .reduce((total, invoice) => total + invoice.total, 0),
     [ledger.invoices],
-  )
-
-  const expensesTotal = useMemo(
-    () => ledger.expenses.reduce((total, expense) => total + expense.total, 0),
-    [ledger.expenses],
   )
 
   /** Saldo pendiente de cobro de las facturas vigentes. */
@@ -323,6 +376,18 @@ export default function InvoicingPage() {
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
+      )}
+
+      {tab === 'accounting' && (
+        <AccountingBalanceView
+          invoices={ledger.invoices}
+          expenses={ledger.expenses}
+          issuers={invoicing.issuers}
+          settings={invoicing.settings}
+          isLoading={ledger.isLoading}
+          error={ledger.error}
+          onReload={ledger.reload}
+        />
       )}
 
       {tab === 'settings' && (
@@ -515,9 +580,9 @@ export default function InvoicingPage() {
 
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-xs text-slate-500">
-                Gastos:{' '}
+                Gastos{expenseFiltersActive ? ' filtrados' : ''}:{' '}
                 <span className="font-semibold tabular-nums text-red-700">
-                  {formatPYG(expensesTotal)}
+                  {formatPYG(visibleExpensesTotal)}
                 </span>
               </p>
               <button
@@ -533,6 +598,92 @@ export default function InvoicingPage() {
                 Actualizar
               </button>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-3 border-b border-slate-100 px-4 py-3 sm:px-5">
+            <div className="w-full sm:w-52">
+              <label
+                htmlFor="expense-filter-issuer"
+                className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Emisor / Doctor
+              </label>
+              <select
+                id="expense-filter-issuer"
+                value={expenseIssuerFilter}
+                onChange={(event) => setExpenseIssuerFilter(event.target.value)}
+                className={INPUT_CLASS}
+              >
+                <option value="all">Todos</option>
+                <option value="shared">Compartidos / clínica</option>
+                {invoicing.issuers.map((issuer) => (
+                  <option key={issuer.id} value={issuer.id}>
+                    {getIssuerName(issuer)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="w-full sm:w-40">
+              <label
+                htmlFor="expense-filter-month"
+                className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Período (mes)
+              </label>
+              <input
+                id="expense-filter-month"
+                type="month"
+                value={expenseMonth}
+                onChange={(event) => setExpenseMonth(event.target.value)}
+                className={INPUT_CLASS}
+              />
+            </div>
+
+            <div className="w-full sm:w-48">
+              <label
+                htmlFor="expense-filter-type"
+                className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
+              >
+                Tipo
+              </label>
+              <select
+                id="expense-filter-type"
+                value={expenseTypeFilter}
+                onChange={(event) => setExpenseTypeFilter(event.target.value as ExpenseTypeFilter)}
+                className={INPUT_CLASS}
+              >
+                <option value="all">Todas</option>
+                <option value="direct">Directas (rubro)</option>
+                <option value="indirect">Indirectas (operativas)</option>
+                <option value="shared">Compartidas</option>
+              </select>
+            </div>
+
+            <label className="flex items-center gap-2 pb-2.5 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={onlyDeductible}
+                onChange={(event) => setOnlyDeductible(event.target.checked)}
+                className="size-4 accent-brand-600"
+              />
+              Solo deducibles de IVA
+            </label>
+
+            {expenseFiltersActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  setExpenseIssuerFilter('all')
+                  setExpenseTypeFilter('all')
+                  setExpenseMonth('')
+                  setOnlyDeductible(false)
+                }}
+                className="pb-2.5 text-xs font-medium text-brand-700 underline-offset-2 hover:underline"
+              >
+                Limpiar filtros
+              </button>
+            )}
           </div>
 
           {ledger.error ? (
@@ -624,7 +775,11 @@ export default function InvoicingPage() {
         emitir, dentro del timbrado y sin repetir correlativos; el IVA se despeja con los divisores
         de la SET (10 % ÷ 11, 5 % ÷ 21). Una factura emitida no se borra: se anula con su motivo.
         El libro de ventas se exporta en CSV o Excel con las columnas que pide el contador (fecha,
-        timbrado, número, RUC/C.I., gravadas, IVA y total).
+        timbrado, número, RUC/C.I., gravadas, IVA y total). Cada gasto se clasifica como Directa
+        (rubro odontológico) o Indirecta (operativa), se imputa a un emisor o se marca como
+        compartido de la clínica, y solo los comprobantes fiscales legales computan IVA crédito.
+        La pestaña «Contabilidad / Balance» resume el Estado de Resultados, el borrador del Form.
+        120 y los libros de compras y ventas por período y por doctor.
       </p>
 
       {issueSeed && (

@@ -49,7 +49,9 @@
   }
 
   /* Solo se imprime la copia preparada: ni la app ni la vista previa salen. */
-  body > *:not(.anamnesis-print-printonly):not(.invoice-print-printonly) {
+  body > *:not(.anamnesis-print-printonly):not(.invoice-print-printonly):not(
+      .accounting-print-printonly
+    ) {
     display: none !important;
   }
 
